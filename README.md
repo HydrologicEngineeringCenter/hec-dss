@@ -126,15 +126,20 @@ test_fortran.bat
 
 ```
 
-## running the java tests
+## Running the monolith Java tests
 
-```bash
+With CMake, Visual Studio 2022, a JDK (`JAVA_HOME`), and monolith's Gradle
+repository credentials configured:
 
-./gradlew test --tests hec.heclib.* --info
-# check test results here;
-# hec-monolith/hec-monolith-compat/build/reports/tests/test
-
+```powershell
+.\test-monolith.ps1
+.\test-monolith.ps1 -MonolithDir C:/project/hec-monolith -Configuration Release
 ```
+
+Incrementally builds javaHeclib and runs all `:hec-monolith:test` tests against
+it, without Javadoc or packaging. Defaults: sibling monolith checkout, Debug.
+Requires monolith's `localJavaHeclibDir` option. Reports are in
+`hec-monolith/hec-monolith/build/reports/tests/test/index.html`.
 
 
 
