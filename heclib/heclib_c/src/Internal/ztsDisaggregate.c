@@ -507,7 +507,7 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting values, but no values stored
-					valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
+					fillMissingValues(values, valuesArraySize, valuesPosition,
 						valuesPosition + ((long long)endArray - startArray) * valuesWordsPerElement,
 						valuesSizeRequested, profileDepthsNumber);
 				}
@@ -585,7 +585,7 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting quality, but no quality stored
-					qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
+					fillUndefinedElements(quality, qualityArraySize, qualityPosition,
 						qualityPosition + ((long long)endArray - startArray) * qualitySizeRequested,
 						qualitySizeRequested);
 				}
@@ -666,7 +666,7 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting inotes, but no inotes stored
-					inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
+					fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
 						inotesPosition + ((long long)endArray - startArray) * inotesSizeRequested,
 						inotesSizeRequested);
 				}
@@ -1051,7 +1051,7 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting values, but no values stored
-					valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
+					fillMissingValues(values, valuesArraySize, valuesPosition,
 						valuesPosition + ((long long)endArray - startArray) * valuesWordsPerElement,
 						valuesSizeRequested, profileDepthsNumber);
 				}
@@ -1117,7 +1117,7 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting quality, but no quality stored
-					qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
+					fillUndefinedElements(quality, qualityArraySize, qualityPosition,
 						qualityPosition + ((long long)endArray - startArray) * qualitySizeRequested,
 						qualitySizeRequested);
 				}
@@ -1185,7 +1185,7 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting inotes, but no inotes stored
-					inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
+					fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
 						inotesPosition + ((long long)endArray - startArray) * inotesSizeRequested,
 						inotesSizeRequested);
 				}
@@ -1274,7 +1274,6 @@ static int fillMissingValues(int *values, const int arrayCapacityWords,
 	int valuesPosition;
 	int count;
 	long long wordsPerElement;
-	int i;
 	float missing;
 
 	assert(startWord >= 0);
@@ -1285,17 +1284,20 @@ static int fillMissingValues(int *values, const int arrayCapacityWords,
 
 	assert(wordsPerValue == 1 || wordsPerValue == 2);
 	assert(profileDepthsNumber >= 0);
-	wordsPerElement = (long long)wordsPerValue * (profileDepthsNumber ? profileDepthsNumber : 1);
-	assert((endWord - startWord) % wordsPerElement == 0);
-	count = (int)((endWord - startWord) / wordsPerElement);
 
 	if (profileDepthsNumber == 0) {
+		assert((endWord - startWord) % wordsPerValue == 0);
+		count = (int)((endWord - startWord) / wordsPerValue);
 		setMissingArray(&values[startWord], wordsPerValue, count);
 		return (int)endWord;
 	}
 
+	wordsPerElement = (long long)wordsPerValue * profileDepthsNumber;
+	assert((endWord - startWord) % wordsPerElement == 0);
+	count = (int)((endWord - startWord) / wordsPerElement);
+
 	valuesPosition = (int)startWord;
-	for (i=0; i<count; i++) {
+	for (int i=0; i<count; i++) {
 		missing = (float)zmissingFlag();
 		fillArray((void *)&missing, 1, &values[valuesPosition], wordsPerValue, profileDepthsNumber);
 		valuesPosition += wordsPerValue * profileDepthsNumber;
@@ -1328,11 +1330,9 @@ static int fillUndefinedElements(int *elements, const int arrayCapacityWords,
 
 static int fillEmptyNotes(char *cnotes, const int cnotesSize, int cnotesPosition, const int count)
 {
-	int i;
-
 	if (cnotesSize <= 0) return cnotesPosition;
 
-	for (i=0; i<count; i++) {
+	for (int i=0; i<count; i++) {
 		if (cnotesPosition < cnotesSize) {
 			cnotes[cnotesPosition++] = '\0';
 		}
