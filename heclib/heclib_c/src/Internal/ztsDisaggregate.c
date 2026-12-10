@@ -5,6 +5,18 @@
 #include "heclib.h"
 #include "hecdss7.h"
 
+static void setMissingArray(int *values, const int wordsPerValue, const int count);
+
+static int fillMissingValues(int *values, const int arrayCapacityWords,
+	const long long startWord, const long long endWord, const int wordsPerValue,
+	const int profileDepthsNumber);
+
+static int fillUndefinedElements(int *elements, const int arrayCapacityWords,
+	const long long startWord, const long long endWord, const int wordsPerElement);
+
+static int fillEmptyNotes(char *cnotes, const int cnotesSize, int cnotesPosition, const int count);
+
+
 /**
 *  Function:	ztsDisaggregate
 *
@@ -148,9 +160,9 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	int startArray;
 	int endArray;
 	int valuesElementSize;
+	long long valuesWordsPerElement;
 	int numberRemaining;
 	int profileDepthsNumber;
-	float missing;
 
 	int valuesLength;
 	int valuesCompressionFlag;
@@ -269,6 +281,7 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	valuesSizeRead = internalHeader[INT_HEAD_valueSize];				//  Length of each value  (double = 2, profile = 12)
 	valuesElementSize = internalHeader[INT_HEAD_valueElementSize];		//  Length of each element  (double = 2, profile = 2)
 	profileDepthsNumber = internalHeader[INT_HEAD_profileDepthsNumber];
+	valuesWordsPerElement = (long long)valuesSizeRequested * (profileDepthsNumber ? profileDepthsNumber : 1);
 	valuesCompressionFlag = internalHeader[INT_HEAD_valuesCompressionFlag];
 	qualityNumber = internalHeader[INT_HEAD_qualityNumber];
 	qualityElementSize = internalHeader[INT_HEAD_qualityElementSize];
@@ -345,35 +358,22 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 		if (numberNonValidBefore > numberToRead) {
 			numberNonValidBefore = numberToRead;
 		}
-		for (i=0; i<numberNonValidBefore; i++) {
-			//  To set missing, we both have to have it defined and want it.
-			if (valuesSizeRequested) {
-				assert(valuesPosition < valuesArraySize);
-				if (profileDepthsNumber == 0) {
-					zsetMissing(&values[valuesPosition], valuesSizeRequested);
-					valuesPosition += valuesSizeRequested;
-				}
-				else {
-					missing = (float)zmissingFlag();
-					fillArray((void *)&missing, 1, &values[valuesPosition], valuesSizeRequested, profileDepthsNumber);
-					valuesPosition += valuesSizeRequested * profileDepthsNumber;
-				}
-			}
-			//  Undefined in this case is just 0.
-			if (qualitySizeRequested) {
-				assert(qualityPosition < qualityArraySize);
-				zsetUndefined(&quality[qualityPosition], qualitySizeRequested);
-				qualityPosition += qualitySizeRequested;
-			}
-			if (inotesSizeRequested) {
-				assert(inotesPosition < inotesArraySize);
-				zsetUndefined(&inotes[inotesPosition], inotesSizeRequested);
-				inotesPosition += inotesSizeRequested;
-			}
-			if ((cnotesSize > 0) && (cnotesPosition < cnotesSize)) {
-				cnotes[cnotesPosition++] = '\0';
-			}
+		if (valuesSizeRequested && numberNonValidBefore > 0) {
+			valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
+				valuesPosition + numberNonValidBefore * valuesWordsPerElement,
+				valuesSizeRequested, profileDepthsNumber);
 		}
+		if (qualitySizeRequested && numberNonValidBefore > 0) {
+			qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
+				qualityPosition + (long long)numberNonValidBefore * qualitySizeRequested,
+				qualitySizeRequested);
+		}
+		if (inotesSizeRequested && numberNonValidBefore > 0) {
+			inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
+				inotesPosition + (long long)numberNonValidBefore * inotesSizeRequested,
+				inotesSizeRequested);
+		}
+		cnotesPosition = fillEmptyNotes(cnotes, cnotesSize, cnotesPosition, numberNonValidBefore);
 
 		if (numberNonValidBefore >= numberToRead) {
 			//   FIX ME - BE SURE THIS IS RIGHT!!!
@@ -507,21 +507,9 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting values, but no values stored
-					if (profileDepthsNumber == 0) {
-						for (i = startArray; i < endArray; i++) {
-							assert(valuesPosition < valuesArraySize);
-							zsetMissing(&values[valuesPosition], valuesSizeRequested);
-							valuesPosition += valuesSizeRequested;
-						}
-					}
-					else {
-						for (i = startArray; i < endArray; i++) {
-							assert(valuesPosition < valuesArraySize);
-							missing = (float)zmissingFlag();
-							fillArray((void *)&missing, 1, &values[valuesPosition], valuesSizeRequested, profileDepthsNumber);
-							valuesPosition += valuesSizeRequested * profileDepthsNumber;
-						}
-					}
+					valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
+						valuesPosition + ((long long)endArray - startArray) * valuesWordsPerElement,
+						valuesSizeRequested, profileDepthsNumber);
 				}
 			}
 
@@ -597,11 +585,9 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting quality, but no quality stored
-					for (i = startArray; i < endArray; i++) {
-						assert(qualityPosition < qualityArraySize);
-						zsetUndefined(&quality[qualityPosition], qualitySizeRequested);
-						qualityPosition += qualitySizeRequested;
-					}
+					qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
+						qualityPosition + ((long long)endArray - startArray) * qualitySizeRequested,
+						qualitySizeRequested);
 				}
 			}
 
@@ -680,11 +666,9 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting inotes, but no inotes stored
-					for (i = startArray; i < endArray; i++) {
-						assert(inotesPosition < inotesArraySize);
-						zsetUndefined(&inotes[inotesPosition], inotesSizeRequested);
-						inotesPosition += inotesSizeRequested;
-					}
+					inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
+						inotesPosition + ((long long)endArray - startArray) * inotesSizeRequested,
+						inotesSizeRequested);
 				}
 			}
 
@@ -724,52 +708,27 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 
 	//  Set any missing values after data in record ends
 	if (positionRelativeLastValid > 0) {
-		//  Figure out our position in the values array.
-		//  (quality and inotes will be the same)
 		position = numberStored - positionRelativeFirstValid;
-		//  Is all the data to be read after the valid data
 		if (position < 0) {
-			//  Yes, just set the number requested to missing then
-			positionRelativeLastValid += position;  // Should be the same as numberToRead
+			positionRelativeLastValid += position;
 			position = 0;
 		}
-		//  Position gives us the logical location, but we need it relative to 4 byte words
 		if (valuesSizeRequested) {
-			if (profileDepthsNumber == 0) {
-				valuesPosition = position * valuesSizeRequested;
-				for (i=0; i<positionRelativeLastValid; i++) {
-					zsetMissing(&values[valuesPosition], valuesSizeRequested);
-					valuesPosition += valuesSizeRequested;
-				}
-			}
-			else {
-				valuesPosition = position * valuesSizeRequested * profileDepthsNumber;
-				for (i=0; i<positionRelativeLastValid; i++) {
-					missing = (float)zmissingFlag();
-					fillArray((void *)&missing, 1, &values[valuesPosition], valuesSizeRequested, profileDepthsNumber);
-					valuesPosition += valuesSizeRequested * profileDepthsNumber;
-				}
-			}
+			fillMissingValues(values, valuesArraySize, position * valuesWordsPerElement,
+				((long long)position + positionRelativeLastValid) * valuesWordsPerElement,
+				valuesSizeRequested, profileDepthsNumber);
 		}
-		//  Less frequent cases
-		if (qualitySizeRequested || inotesSizeRequested || cnotesSize) {
-			qualityPosition = position * qualitySizeRequested;
-			inotesPosition = position * inotesSizeRequested;
-			for (i=0; i<positionRelativeLastValid; i++) {
-				//  Undefined in this case is just 0.
-				if (qualitySizeRequested) {
-					zsetUndefined(&quality[qualityPosition], qualitySizeRequested);
-					qualityPosition += qualitySizeRequested;
-				}
-				if (inotesSizeRequested) {
-					zsetUndefined(&inotes[inotesPosition], inotesSizeRequested);
-					inotesPosition += inotesSizeRequested;
-				}
-				if ((cnotesSize > 0) && (cnotesPosition < cnotesSize)) {
-					cnotes[cnotesPosition++] = '\0';
-				}
-			}
+		if (qualitySizeRequested) {
+			fillUndefinedElements(quality, qualityArraySize, (long long)position * qualitySizeRequested,
+				((long long)position + positionRelativeLastValid) * qualitySizeRequested,
+				qualitySizeRequested);
 		}
+		if (inotesSizeRequested) {
+			fillUndefinedElements(inotes, inotesArraySize, (long long)position * inotesSizeRequested,
+				((long long)position + positionRelativeLastValid) * inotesSizeRequested,
+				inotesSizeRequested);
+		}
+		cnotesPosition = fillEmptyNotes(cnotes, cnotesSize, cnotesPosition, positionRelativeLastValid);
 	}
 	if (cnotesSize > 0) {
 		*cnotesLength = cnotesPosition;
@@ -808,9 +767,9 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 	int startArray;
 	int endArray;
 	int valuesElementSize;
+	long long valuesWordsPerElement;
 	int numberRemaining;
 	int profileDepthsNumber;
-	float missing;
 
 	int valuesNumber;
 	int valuesCompressionFlag;
@@ -897,6 +856,7 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 	valuesSizeRead = internalHeader[INT_HEAD_valueSize];				//  Length of each value  (double = 2, profile = 12)
 	valuesElementSize = internalHeader[INT_HEAD_valueElementSize];		//  Length of each element  (double = 2, profile = 2)
 	profileDepthsNumber = internalHeader[INT_HEAD_profileDepthsNumber];
+	valuesWordsPerElement = (long long)valuesSizeRequested * (profileDepthsNumber ? profileDepthsNumber : 1);
 	valuesCompressionFlag = internalHeader[INT_HEAD_valuesCompressionFlag];
 	qualityNumber = internalHeader[INT_HEAD_qualityNumber];
 	qualityElementSize = internalHeader[INT_HEAD_qualityElementSize];
@@ -970,32 +930,22 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 		if (numberNonValidBefore > numberToRead) {
 			numberNonValidBefore = numberToRead;
 		}
-		for (i = 0; i<numberNonValidBefore; i++) {
-			//  To set missing, we both have to have it defined and want it.
-			if (valuesSizeRequested) {
-				if (profileDepthsNumber == 0) {
-					zsetMissing(&values[valuesPosition], valuesSizeRequested);
-					valuesPosition += valuesSizeRequested;
-				}
-				else {
-					missing = (float)zmissingFlag();
-					fillArray((void *)&missing, 1, &values[valuesPosition], valuesSizeRequested, profileDepthsNumber);
-					valuesPosition += valuesSizeRequested * profileDepthsNumber;
-				}
-			}
-			//  Undefined in this case is just 0.
-			if (qualitySizeRequested) {
-				zsetUndefined(&quality[qualityPosition], qualitySizeRequested);
-				qualityPosition += qualitySizeRequested;
-			}
-			if (inotesSizeRequested) {
-				zsetUndefined(&inotes[inotesPosition], inotesSizeRequested);
-				inotesPosition += inotesSizeRequested;
-			}
-			if ((cnotesSize > 0) && (cnotesPosition < cnotesSize)) {
-				cnotes[cnotesPosition++] = '\0';
-			}
+		if (valuesSizeRequested && numberNonValidBefore > 0) {
+			valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
+				valuesPosition + numberNonValidBefore * valuesWordsPerElement,
+				valuesSizeRequested, profileDepthsNumber);
 		}
+		if (qualitySizeRequested && numberNonValidBefore > 0) {
+			qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
+				qualityPosition + (long long)numberNonValidBefore * qualitySizeRequested,
+				qualitySizeRequested);
+		}
+		if (inotesSizeRequested && numberNonValidBefore > 0) {
+			inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
+				inotesPosition + (long long)numberNonValidBefore * inotesSizeRequested,
+				inotesSizeRequested);
+		}
+		cnotesPosition = fillEmptyNotes(cnotes, cnotesSize, cnotesPosition, numberNonValidBefore);
 
 		if (numberNonValidBefore >= numberToRead) {
 			//   FIX ME - BE SURE THIS IS RIGHT!!!
@@ -1101,19 +1051,9 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting values, but no values stored
-					if (profileDepthsNumber == 0) {
-						for (i = startArray; i<endArray; i++) {
-							zsetMissing(&values[valuesPosition], valuesSizeRequested);
-							valuesPosition += valuesSizeRequested;
-						}
-					}
-					else {
-						for (i = startArray; i<endArray; i++) {
-							missing = (float)zmissingFlag();
-							fillArray((void *)&missing, 1, &values[valuesPosition], valuesSizeRequested, profileDepthsNumber);
-							valuesPosition += valuesSizeRequested * profileDepthsNumber;
-						}
-					}
+					valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
+						valuesPosition + ((long long)endArray - startArray) * valuesWordsPerElement,
+						valuesSizeRequested, profileDepthsNumber);
 				}
 			}
 
@@ -1177,10 +1117,9 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting quality, but no quality stored
-					for (i = startArray; i<endArray; i++) {
-						zsetUndefined(&quality[qualityPosition], qualitySizeRequested);
-						qualityPosition += qualitySizeRequested;
-					}
+					qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
+						qualityPosition + ((long long)endArray - startArray) * qualitySizeRequested,
+						qualitySizeRequested);
 				}
 			}
 
@@ -1246,10 +1185,9 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 				}
 				else {
 					//  Requesting inotes, but no inotes stored
-					for (i = startArray; i<endArray; i++) {
-						zsetUndefined(&inotes[inotesPosition], inotesSizeRequested);
-						inotesPosition += inotesSizeRequested;
-					}
+					inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
+						inotesPosition + ((long long)endArray - startArray) * inotesSizeRequested,
+						inotesSizeRequested);
 				}
 			}
 		}
@@ -1288,52 +1226,27 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 
 	//  Set any missing values after data in record ends
 	if (positionRelativeLastValid > 0) {
-		//  Figure out our position in the values array.
-		//  (quality and inotes will be the same)
 		position = numberStored - positionRelativeFirstValid;
-		//  Is all the data to be read after the valid data
 		if (position < 0) {
-			//  Yes, just set the number requested to missing then
-			positionRelativeLastValid += position;  // Should be the same as numberToRead
+			positionRelativeLastValid += position;
 			position = 0;
 		}
-		//  Position gives us the logical location, but we need it relative to 4 byte words
 		if (valuesSizeRequested) {
-			if (profileDepthsNumber == 0) {
-				valuesPosition = position * valuesSizeRequested;
-				for (i = 0; i<positionRelativeLastValid; i++) {
-					zsetMissing(&values[valuesPosition], valuesSizeRequested);
-					valuesPosition += valuesSizeRequested;
-				}
-			}
-			else {
-				valuesPosition = position * valuesSizeRequested * profileDepthsNumber;
-				for (i = 0; i<positionRelativeLastValid; i++) {
-					missing = (float)zmissingFlag();
-					fillArray((void *)&missing, 1, &values[valuesPosition], valuesSizeRequested, profileDepthsNumber);
-					valuesPosition += valuesSizeRequested * profileDepthsNumber;
-				}
-			}
+			fillMissingValues(values, valuesArraySize, position * valuesWordsPerElement,
+				((long long)position + positionRelativeLastValid) * valuesWordsPerElement,
+				valuesSizeRequested, profileDepthsNumber);
 		}
-		//  Less frequent cases
-		if (qualitySizeRequested || inotesSizeRequested || cnotesSize) {
-			qualityPosition = position * qualitySizeRequested;
-			inotesPosition = position * inotesSizeRequested;
-			for (i = 0; i<positionRelativeLastValid; i++) {
-				//  Undefined in this case is just 0.
-				if (qualitySizeRequested) {
-					zsetUndefined(&quality[qualityPosition], qualitySizeRequested);
-					qualityPosition += qualitySizeRequested;
-				}
-				if (inotesSizeRequested) {
-					zsetUndefined(&inotes[inotesPosition], inotesSizeRequested);
-					inotesPosition += inotesSizeRequested;
-				}
-				if ((cnotesSize > 0) && (cnotesPosition < cnotesSize)) {
-					cnotes[cnotesPosition++] = '\0';
-				}
-			}
+		if (qualitySizeRequested) {
+			fillUndefinedElements(quality, qualityArraySize, (long long)position * qualitySizeRequested,
+				((long long)position + positionRelativeLastValid) * qualitySizeRequested,
+				qualitySizeRequested);
 		}
+		if (inotesSizeRequested) {
+			fillUndefinedElements(inotes, inotesArraySize, (long long)position * inotesSizeRequested,
+				((long long)position + positionRelativeLastValid) * inotesSizeRequested,
+				inotesSizeRequested);
+		}
+		cnotesPosition = fillEmptyNotes(cnotes, cnotesSize, cnotesPosition, positionRelativeLastValid);
 	}
 	if (cnotesSize > 0) {
 		*cnotesLength = cnotesPosition;
@@ -1342,3 +1255,87 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 	return status;
 }
 
+
+static void setMissingArray(int *values, const int wordsPerValue, const int count)
+{
+	if (wordsPerValue == 1) {
+		zsetMissingFloatArray((float *)values, count);
+	}
+	else {
+		zsetMissingDoubleArray((double *)values, count);
+	}
+}
+
+
+static int fillMissingValues(int *values, const int arrayCapacityWords,
+	const long long startWord, const long long endWord, const int wordsPerValue,
+	const int profileDepthsNumber)
+{
+	int valuesPosition;
+	int count;
+	long long wordsPerElement;
+	int i;
+	float missing;
+
+	assert(startWord >= 0);
+	assert(endWord >= startWord);
+	assert(endWord <= arrayCapacityWords);
+	(void)arrayCapacityWords;  // Suppress unused-parameter warning in Release.
+	if (endWord == startWord) return (int)startWord;
+
+	assert(wordsPerValue == 1 || wordsPerValue == 2);
+	assert(profileDepthsNumber >= 0);
+	wordsPerElement = (long long)wordsPerValue * (profileDepthsNumber ? profileDepthsNumber : 1);
+	assert((endWord - startWord) % wordsPerElement == 0);
+	count = (int)((endWord - startWord) / wordsPerElement);
+
+	if (profileDepthsNumber == 0) {
+		setMissingArray(&values[startWord], wordsPerValue, count);
+		return (int)endWord;
+	}
+
+	valuesPosition = (int)startWord;
+	for (i=0; i<count; i++) {
+		missing = (float)zmissingFlag();
+		fillArray((void *)&missing, 1, &values[valuesPosition], wordsPerValue, profileDepthsNumber);
+		valuesPosition += wordsPerValue * profileDepthsNumber;
+	}
+	return valuesPosition;
+}
+
+
+static int fillUndefinedElements(int *elements, const int arrayCapacityWords,
+	const long long startWord, const long long endWord, const int wordsPerElement)
+{
+	int arrayPosition;
+
+	assert(startWord >= 0);
+	assert(endWord >= startWord);
+	assert(endWord <= arrayCapacityWords);
+	(void)arrayCapacityWords;  // Suppress unused-parameter warning in Release.
+	if (endWord == startWord) return (int)startWord;
+
+	assert(wordsPerElement > 0);
+	assert((endWord - startWord) % wordsPerElement == 0);
+	arrayPosition = (int)startWord;
+	while (arrayPosition < endWord) {
+		zsetUndefined(&elements[arrayPosition], wordsPerElement);
+		arrayPosition += wordsPerElement;
+	}
+	return arrayPosition;
+}
+
+
+static int fillEmptyNotes(char *cnotes, const int cnotesSize, int cnotesPosition, const int count)
+{
+	int i;
+
+	if (cnotesSize <= 0) return cnotesPosition;
+
+	for (i=0; i<count; i++) {
+		if (cnotesPosition < cnotesSize) {
+			cnotes[cnotesPosition++] = '\0';
+		}
+	}
+	return cnotesPosition;
+}
