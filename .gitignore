@@ -160,3 +160,4 @@ dss-test-data
 /.claude/**
 test/Dss-C/Dss-C/x64/Release/**
 release64/**
+/publish/
