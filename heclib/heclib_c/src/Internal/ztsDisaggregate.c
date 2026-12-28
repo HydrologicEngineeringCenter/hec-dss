@@ -17,6 +17,22 @@ static int fillUndefinedElements(int *elements, const int arrayCapacityWords,
 static int fillEmptyNotes(char *cnotes, const int cnotesSize, int cnotesPosition, const int count);
 
 
+enum TimeSeriesLayout {
+	TS_LAYOUT_LEGACY,
+	TS_LAYOUT_ALIGNED
+};
+
+static int disaggregateRecord(long long *ifltab, int numberToRead, int numberStored,
+	int dataInPosition, int *numberExpanded, int blockStartPosition,
+	int positionRelativeFirstValid, int positionRelativeLastValid,
+	int *dataIn, int dataInNumber,
+	int *header2, int *internalHeader,
+	int *values, int valuesArraySize, int valuesSizeRequested,
+	int *quality, int qualityArraySize, int qualitySizeRequested,
+	int *inotes, int inotesArraySize, int inotesSizeRequested,
+	char *cnotes, int cnotesSize, int *cnotesLength, enum TimeSeriesLayout layout);
+
+
 /**
 *  Function:	ztsDisaggregate
 *
@@ -141,6 +157,53 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	int *inotes, int inotesArraySize, int inotesSizeRequested,
 	char *cnotes, int cnotesSize, int *cnotesLength)
 {
+	const int DSSVER_7_HA = 70801;
+
+	if (zmessageLevel(ifltab, MESS_METHOD_TS_READ_ID, MESS_LEVEL_INTERNAL_DIAG_1)) {
+		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "Enter ztsDisaggregate numberToRead: ", numberToRead);
+		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberStored: ", numberStored);
+	}
+
+	int filever = (int)zinquire(ifltab, "fver");
+	int ztsDisaggregateVersion;
+	zquery("disa", "", 0, &ztsDisaggregateVersion);
+	if (ztsDisaggregateVersion < 0 || (ztsDisaggregateVersion == 0 && filever < DSSVER_7_HA)) {
+		/*
+		* Up until some dev version of 7-IR, big-endian systems erroneously used
+		* ztsAggregateDep()/ztsDisaggregateDep() even for file versions >= 7-HA
+		* due to a bug in zinquire(ifltab, "fver").
+		*/
+		return ztsDisaggregateDep(ifltab, numberToRead, numberStored,
+			numberExpanded, blockStartPosition,
+			positionRelativeFirstValid, positionRelativeLastValid,
+			&dataIn[dataInPosition], header2, internalHeader,
+			values, valuesArraySize, valuesSizeRequested,
+			quality, qualityArraySize, qualitySizeRequested,
+			inotes, inotesArraySize, inotesSizeRequested,
+			cnotes, cnotesSize, cnotesLength);
+	}
+
+	return disaggregateRecord(ifltab, numberToRead, numberStored,
+		dataInPosition, numberExpanded, blockStartPosition,
+		positionRelativeFirstValid, positionRelativeLastValid,
+		dataIn, dataInNumber, header2, internalHeader,
+		values, valuesArraySize, valuesSizeRequested,
+		quality, qualityArraySize, qualitySizeRequested,
+		inotes, inotesArraySize, inotesSizeRequested,
+		cnotes, cnotesSize, cnotesLength, TS_LAYOUT_ALIGNED);
+}
+
+
+static int disaggregateRecord(long long *ifltab, int numberToRead, int numberStored,
+	int dataInPosition, int *numberExpanded, int blockStartPosition,
+	int positionRelativeFirstValid, int positionRelativeLastValid,
+	int *dataIn, int dataInNumber,
+	int *header2, int *internalHeader,
+	int *values, int valuesArraySize, int valuesSizeRequested,
+	int *quality, int qualityArraySize, int qualitySizeRequested,
+	int *inotes, int inotesArraySize, int inotesSizeRequested,
+	char *cnotes, int cnotesSize, int *cnotesLength, enum TimeSeriesLayout layout)
+{
 	int position;
 	int i, j;
 	int number;
@@ -174,11 +237,8 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	int inotesCompressionFlag;
 	int inotesElementSize;
 	int cnotesReadLength;
-	int numberValues;
 	char *carray;
 	int status;
-
-	const int DSSVER_7_HA = 70801;
 
 		/*
 		Internal Header Definition
@@ -224,32 +284,6 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 		If values is not compressed, quality compression information starts in [0]
 
 	*/
-
-	//  Before 7-HA?
-	if (zmessageLevel(ifltab, MESS_METHOD_TS_READ_ID, MESS_LEVEL_INTERNAL_DIAG_1)) {
-		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "Enter ztsDisaggregate numberToRead: ", numberToRead);
-		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberStored: ", numberStored);
-	}
-
-	int filever = (int)zinquire(ifltab, "fver");
-	int ztsDisaggregateVersion;
-	zquery("disa", "", 0, &ztsDisaggregateVersion);
-	if (ztsDisaggregateVersion < 0 || (ztsDisaggregateVersion == 0 && filever < DSSVER_7_HA)) {
-		/*
-		* Up until some dev version of 7-IR, big-endian systems erroneously used
-		* ztsAggregateDep()/ztsDisaggregateDep() even for file versions >= 7-HA
-		* due to a bug in zinquire(ifltab, "fver").
-		*/
-		return ztsDisaggregateDep(ifltab, numberToRead, numberStored,
-			numberExpanded, blockStartPosition,
-			positionRelativeFirstValid, positionRelativeLastValid,
-			&dataIn[dataInPosition], header2, internalHeader,
-			values, valuesArraySize, valuesSizeRequested,
-			quality, qualityArraySize, qualitySizeRequested,
-			inotes, inotesArraySize, inotesSizeRequested,
-			cnotes, cnotesSize, cnotesLength);
-	}
-	
 
 	if (!dataIn) {
 		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
@@ -298,7 +332,6 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	*cnotesLength = 0;
 	cnotesPosition = 0;
 	carrayPosition = 0;	
-	numberValues = valuesLength / valuesSizeRead;
 
 
 
@@ -415,14 +448,16 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	if (zmessageLevel(ifltab, MESS_METHOD_TS_READ_ID, MESS_LEVEL_INTERNAL_DIAG_2)) {
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberToRead: ", numberToRead);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberStored: ", numberStored);
-		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "dataInNumber: ", dataInNumber);
+		if (layout == TS_LAYOUT_ALIGNED) {
+			zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "dataInNumber: ", dataInNumber);
+		}
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "*numberExpanded: ", *numberExpanded);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "blockStartPosition: ", blockStartPosition);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "positionRelativeFirstValid: ", positionRelativeFirstValid);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberStoredToRead: ", numberStoredToRead);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "startArray: ", startArray);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "endArray: ", endArray);
-		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberValues: ", numberValues);
+		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "numberValues: ", valuesSizeRead ? valuesLength / valuesSizeRead : 0);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "valuesLength: ", valuesLength);
 		zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "dataInPosition: ", dataInPosition);
 	}
@@ -436,7 +471,7 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 		if (numberStoredToRead > 0) {
 			if (valuesSizeRequested > 0) {
 				if (valuesSizeRead > 0) {
-					if (bigEndian()) {
+					if (layout == TS_LAYOUT_ALIGNED && bigEndian()) {
 						number = valuesLength + dataInPosition;
 						if (zmessageLevel(ifltab, MESS_METHOD_TS_READ_ID, MESS_LEVEL_INTERNAL_DIAG_2)) {
 							zmessageDebugInt(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, "switchDoubles, number to switch: ", number);
@@ -514,14 +549,14 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 			}
 
 			dataInPosition += valuesLength;
-			if (isOdd(dataInPosition)) {
+			if (layout == TS_LAYOUT_ALIGNED && isOdd(dataInPosition)) {
 				dataInPosition++;
 			}
 
 			//  Uncompress quality flags
 			if (qualitySizeRequested > 0) {
 				if (qualityElementSize > 0) {
-					if (bigEndian()) {
+					if (layout == TS_LAYOUT_ALIGNED && bigEndian()) {
 						zswitchInts((void *)&dataIn[dataInPosition], qualityNumber);
 					}
 					//  Are the quality compressed?
@@ -593,14 +628,14 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 
 			dataInPosition += qualityNumber;
 			//  Keep set on 8-byte boundaries (64 bit words)
-			if (isOdd(dataInPosition)) {
+			if (layout == TS_LAYOUT_ALIGNED && isOdd(dataInPosition)) {
 				dataInPosition++;
 			}
 
 			//  Uncompress Notes
 			if (inotesSizeRequested > 0) {
 				if (inotesElementSize > 0) {
-					if (bigEndian()) {
+					if (layout == TS_LAYOUT_ALIGNED && bigEndian()) {
 						zswitchInts((void *)&dataIn[dataInPosition], inotesNumber);
 					}
 					//  Are the inotes compressed?
@@ -681,8 +716,12 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 				startElement = dataInPosition;
 				if (bigEndian()) {
 					number = numberIntsInBytes(cnotesReadLength);
+					if (layout == TS_LAYOUT_LEGACY) {
+						zswitchInts((void *)&dataIn[startElement], number);
+					}
 					carray = (char *)calloc(number + 1, 4);
-					charLong((void *)&dataIn[startElement], (void *)carray, cnotesReadLength, ((number + 1) * 4), 0, -1);
+					charLong((void *)&dataIn[startElement], (void *)carray, cnotesReadLength,
+						((number + 1) * 4), 0, layout == TS_LAYOUT_LEGACY ? 0 : -1);
 				}
 				else { 
 					carray = (char *)&dataIn[startElement];
@@ -740,6 +779,7 @@ int ztsDisaggregate(long long *ifltab, int numberToRead, int numberStored,
 	return status;
 }
 
+
 int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 	int *numberExpanded, int blockStartPosition,
 	int positionRelativeFirstValid, int positionRelativeLastValid,
@@ -749,510 +789,14 @@ int ztsDisaggregateDep(long long *ifltab, int numberToRead, int numberStored,
 	int *inotes, int inotesArraySize, int inotesSizeRequested,
 	char *cnotes, int cnotesSize, int *cnotesLength)
 {
-	int position;
-	int i, j;
-	int number;
-	int icount;
-	int valuesPosition;
-	int qualityPosition;
-	int inotesPosition;
-	int dataPosition;
-	int cnotesPosition;
-	int carrayPosition;
-	int compressionHeaderPosition;
-	int numberStoredToRead;
-	int numberNonValidBefore;
-	int startElement;
-	int endElement;
-	int startArray;
-	int endArray;
-	int valuesElementSize;
-	long long valuesWordsPerElement;
-	int numberRemaining;
-	int profileDepthsNumber;
-
-	int valuesNumber;
-	int valuesCompressionFlag;
-	int valuesSizeRead;
-	int qualityNumber;
-	int qualityCompressionFlag;
-	int qualityElementSize;
-	int inotesNumber;
-	int inotesCompressionFlag;
-	int inotesElementSize;
-	int cnotesReadLength;
-	char *carray;
-
-	int status;
-
-
-	/*
-	Internal Header Definition
-
-	int internalHeader[INT_HEAD_SIZE];
-
-		pos	Use
-		0   timeGranularitySeconds
-		1   precision
-		2   timeOffsetSeconds
-		3   profileDepthsNumber
-		4   blockStartPosition
-		5   blockEndPosition
-		6   valuesNumber
-		7   valuesSize
-		8	valueElementSize
-		9   valuesCompressionFlag
-		10  qualityNumber
-		11  qualityElementSize
-		12  qualityCompressionFlag
-		13  inotesNumber
-		14  inotesElementSize
-		15  inotesCompressionFlag
-		16  cnotesLength
-		17+ units, type, timezone separated by lf
-
-
-	startArray and endArray refer to array locations, for example
-	double values(100), startArray = 20, endArray = 30
-	startElement and endElement refer to element locations,
-	accounting for the length of each value.  For example
-	double values(100), startElement = 20 * 2 = 40, endElement = 30 * 2 = 60
-
-	Note: everything is in single ints, not doubles or otherwise
-	The compression header array contains the following:
-	header2[0] = compression information for data array, if compressed
-	header2[((numberIn -1) / 32) + 1] = compression information for quality array, if compressed
-	If values is not compressed, quality compression information starts in [0]
-
-	*/
-
-	if (!dataIn) {
-		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-			0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "dataIn array is null");
-	}
-	if (!values) {
-		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-			0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "values array is null");
-	}
-	if (!internalHeader) {
-		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-			0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "internalHeader array is null");
-	}
-	if ((qualitySizeRequested > 0) && !quality) {
-		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-			0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "quality array is null");
-	}
-	if ((inotesSizeRequested > 0) && !inotes) {
-		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-			0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "inotes array is null");
-	}
-	if ((cnotesSize > 0) && !cnotes) {
-		return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-			0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "cnotes array is null");
-	}
-
-	//  Put information from the header into variable names that are earlier to work with
-	valuesNumber = internalHeader[INT_HEAD_valuesNumber];				//  Size of values area in data array (big number)
-	valuesSizeRead = internalHeader[INT_HEAD_valueSize];				//  Length of each value  (double = 2, profile = 12)
-	valuesElementSize = internalHeader[INT_HEAD_valueElementSize];		//  Length of each element  (double = 2, profile = 2)
-	profileDepthsNumber = internalHeader[INT_HEAD_profileDepthsNumber];
-	valuesWordsPerElement = (long long)valuesSizeRequested * (profileDepthsNumber ? profileDepthsNumber : 1);
-	valuesCompressionFlag = internalHeader[INT_HEAD_valuesCompressionFlag];
-	qualityNumber = internalHeader[INT_HEAD_qualityNumber];
-	qualityElementSize = internalHeader[INT_HEAD_qualityElementSize];
-	qualityCompressionFlag = internalHeader[INT_HEAD_qualityCompressionFlag];
-	inotesNumber = internalHeader[INT_HEAD_inotesNumber];
-	inotesElementSize = internalHeader[INT_HEAD_inotesElementSize];
-	inotesCompressionFlag = internalHeader[INT_HEAD_inotesCompressionFlag];
-	cnotesReadLength = internalHeader[INT_HEAD_cnotesLength];
-
-	status = 0;
-	valuesPosition = 0;
-	qualityPosition = 0;
-	inotesPosition = 0;
-	*cnotesLength = 0;
-	cnotesPosition = 0;
-	carrayPosition = 0;
-
-
-	//  If a type of data was requested, but not read from the record,
-	//  fill that data with an empty set.
-	if ((valuesSizeRequested > 0) && (valuesNumber == 0)) {
-		//  Values requested, but none read
-		//  Fill in with missing flag
-		if (valuesSizeRequested == 1) {
-			zsetMissingFloatArray((float*)values, numberToRead);
-		}
-		else {
-			zsetMissingDoubleArray((double *)values, numberToRead);
-		}
-		valuesSizeRequested = 0;
-	}
-	if ((qualitySizeRequested > 0) && (qualityNumber == 0)) {
-		//  quality requested, but none read
-		//  Fill in with zeros
-		///  FIX ME - DON'T WE HAVE A ZERO ARRAY??
-		i = 0;
-
-		fillArray(&i, 1, quality, qualitySizeRequested, numberToRead);
-
-		//  Set size requested to zero to bypass code below.
-		qualitySizeRequested = 0;
-		//fillArray(int *valueIn, int valueInElementLength, int *arrayOut,  int arrayOutElementLength, int numberOut)
-	}
-	if ((inotesSizeRequested > 0) && (inotesNumber == 0)) {
-		//  notes requested, but none read
-		//  Fill in with zeros
-		///  FIX ME - DON'T WE HAVE A ZERO ARRAY??
-		i = 0;
-		fillArray(&i, 1, inotes, inotesSizeRequested, numberToRead);
-		//  Set size requested to zero to bypass code below.
-		inotesSizeRequested = 0;
-	}
-	if ((cnotesSize > 0) && (cnotesReadLength == 0)) {
-		//  character notes requested, but none read
-		//  Fill in with zeros
-		//  number = min(cnotesSize, numberToRead);
-		number = numberToRead;
-		if (cnotesSize < number) number = cnotesSize;
-		zeroFill(cnotes, numberToRead);
-		//  Set size requested to zero to bypass code below.
-		cnotesSize = 0;
-		*cnotesLength = number;
-	}
-
-
-	//  Now process data that we have read
-
-	//  Set any missing values before data in record begins
-	if (positionRelativeFirstValid < 0) {
-		numberNonValidBefore = abs(positionRelativeFirstValid);
-		if (numberNonValidBefore > numberToRead) {
-			numberNonValidBefore = numberToRead;
-		}
-		if (valuesSizeRequested && numberNonValidBefore > 0) {
-			valuesPosition = fillMissingValues(values, valuesArraySize, valuesPosition,
-				valuesPosition + numberNonValidBefore * valuesWordsPerElement,
-				valuesSizeRequested, profileDepthsNumber);
-		}
-		if (qualitySizeRequested && numberNonValidBefore > 0) {
-			qualityPosition = fillUndefinedElements(quality, qualityArraySize, qualityPosition,
-				qualityPosition + (long long)numberNonValidBefore * qualitySizeRequested,
-				qualitySizeRequested);
-		}
-		if (inotesSizeRequested && numberNonValidBefore > 0) {
-			inotesPosition = fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
-				inotesPosition + (long long)numberNonValidBefore * inotesSizeRequested,
-				inotesSizeRequested);
-		}
-		cnotesPosition = fillEmptyNotes(cnotes, cnotesSize, cnotesPosition, numberNonValidBefore);
-
-		if (numberNonValidBefore >= numberToRead) {
-			//   FIX ME - BE SURE THIS IS RIGHT!!!
-			// check me!!!
-			//if ((qualitySizeRequested == 0) && (inotesSizeRequested == 0) && (cnotesSize == 0)) {
-			*numberExpanded = numberToRead;
-			if (cnotesSize > 0) {
-				*cnotesLength = cnotesPosition;
-			}
-			return 0;
-			//}
-		}
-	}
-
-	//  At this point we know that we need data later in the record...
-	//  however, it may be beyond the valid data and only missing.
-	numberStoredToRead = numberStored - positionRelativeFirstValid;
-
-	//  Figure out startArray and how many values to get
-	if (positionRelativeFirstValid > 0) {
-		startArray = positionRelativeFirstValid;
-		endArray = startArray + numberStoredToRead;
-	}
-	else {
-		startArray = 0;
-		endArray = numberStored;
-	}
-	//  Do we only need a portion of the record?
-	if (positionRelativeLastValid < 0) {
-		//  Yes, adjust down the number we are going to copy
-		endArray += positionRelativeLastValid;
-	}
-
-	if ((endArray - startArray) > numberToRead) {
-		endArray = startArray + numberToRead;
-	}
-	*numberExpanded = endArray - startArray;
-
-	//  Are we past the last valid data?
-	//  Do we have data to uncompress (most of the time, yes)
-	if (*numberExpanded > 0) {
-
-		//  Now either copy or uncompress the values
-		if (numberStoredToRead > 0) {
-			if (valuesSizeRequested > 0) {
-				if (valuesSizeRead > 0) {
-					//  Is data compressed?
-					if (valuesCompressionFlag == 0) {
-						//  No, just copy it
-						//  Now get the int *4 length to copy
-						if (valuesSizeRequested == valuesSizeRead) {
-							//  Straight copy
-							startElement = startArray * valuesSizeRead;
-							endElement = endArray * valuesSizeRead;
-							for (i = startElement; i<endElement; i++) {
-								values[valuesPosition++] = dataIn[i];
-							}
-						}
-						else {
-							//  Need to convert the data type
-							if (profileDepthsNumber == 0) {
-								for (i = startArray; i<endArray; i++) {
-									convertDataType(&dataIn[i*valuesSizeRead], &values[valuesPosition], valuesElementSize, valuesSizeRequested);
-									valuesPosition += valuesSizeRequested;
-								}
-							}
-							else {
-								for (i = startArray; i<endArray; i++) {
-									convertDataArray(&dataIn[i*valuesSizeRead], &values[valuesPosition], profileDepthsNumber, valuesElementSize, valuesSizeRequested);
-									valuesPosition += valuesSizeRequested * profileDepthsNumber;
-								}
-							}
-						}
-					}
-					else if (valuesCompressionFlag == 1) {
-						//  Regular compression - uncompress this array
-						if (!header2) {
-							return zerrorProcessing(ifltab, DSS_FUNCTION_ztsDisaggregate_ID, zdssErrorCodes.NULL_ARRAY,
-								0, 0, zdssErrorSeverity.INVALID_ARGUMENT, "", "compression header array is null");
-						}
-						ztsRegRepeatUncompress(startArray, endArray,
-							valuesSizeRead, valuesSizeRequested, 1, &header2[0],
-							&dataIn[0], &values[valuesPosition], (valuesArraySize - valuesPosition));
-					}
-					else if (valuesCompressionFlag == 2) {
-						//  Same value for all data points (e..g., 0.0)
-						if (valuesSizeRequested == valuesSizeRead) {
-							//  Straight copy
-							for (i = startArray; i<endArray; i++) {
-								for (j = 0; j<valuesSizeRead; j++) {
-									values[valuesPosition++] = dataIn[j];
-								}
-							}
-						}
-						else {
-							//  Need to convert the data type
-							for (i = startArray; i<endArray; i++) {
-								convertDataType(&dataIn[0], &values[valuesPosition], valuesSizeRead, valuesSizeRequested);
-								valuesPosition += valuesSizeRequested;
-							}
-						}
-					}
-				}
-				else {
-					//  Requesting values, but no values stored
-					fillMissingValues(values, valuesArraySize, valuesPosition,
-						valuesPosition + ((long long)endArray - startArray) * valuesWordsPerElement,
-						valuesSizeRequested, profileDepthsNumber);
-				}
-			}
-
-			//  Uncompress quality flags
-			if (qualitySizeRequested > 0) {
-				if (qualityElementSize > 0) {
-					//  Are the quality compressed?
-					if (qualityCompressionFlag == 0) {
-						//  No, just copy it
-						if (qualitySizeRequested == qualityElementSize) {
-							startElement = (startArray * qualityElementSize) + valuesNumber;
-							endElement = (endArray * qualityElementSize) + valuesNumber;
-							for (i = startElement; i<endElement; i++) {
-								quality[qualityPosition++] = dataIn[i];
-							}
-						}
-						else {
-							//  Need to convert the data length
-							for (i = startArray; i<endArray; i++) {
-								dataPosition = (i * qualityElementSize) + valuesNumber;
-								convertDataLength(&dataIn[dataPosition], &quality[qualityPosition], qualityElementSize, qualitySizeRequested);
-								qualityPosition += qualitySizeRequested;
-							}
-						}
-					}
-					else if (qualityCompressionFlag == 1) {
-						//  Regular compression - uncompress this array
-						//  Get the position of the quality compression info
-						//  Start with the position of the repeat compression info
-
-						//  Was the values area compressed?  If so, jump past that
-						if (valuesCompressionFlag == 1) {
-							compressionHeaderPosition = ((numberStored - 1) / 32) + 1;
-						}
-						else {
-							compressionHeaderPosition = 0;
-						}
-						ztsRegRepeatUncompress(startArray, endArray,
-							qualityElementSize, qualitySizeRequested, 0, &header2[compressionHeaderPosition],
-							&dataIn[valuesNumber], &quality[qualityPosition], (qualityArraySize - qualityPosition));
-					}
-					else if (qualityCompressionFlag == 2) {
-						//  Same value for all data points (e..g., 0.0)
-						if (qualitySizeRequested == qualityElementSize) {
-							//  Straight copy
-							for (i = startArray; i<endArray; i++) {
-								for (j = 0; j<qualityElementSize; j++) {
-									quality[qualityPosition++] = dataIn[j + valuesNumber];
-								}
-							}
-						}
-						else {
-							//  Need to convert the data length
-							for (i = startArray; i<endArray; i++) {
-								dataPosition = valuesNumber;
-								convertDataLength(&dataIn[dataPosition], &quality[qualityPosition], qualityElementSize, qualitySizeRequested);
-								qualityPosition += qualitySizeRequested;
-							}
-						}
-					}
-				}
-				else {
-					//  Requesting quality, but no quality stored
-					fillUndefinedElements(quality, qualityArraySize, qualityPosition,
-						qualityPosition + ((long long)endArray - startArray) * qualitySizeRequested,
-						qualitySizeRequested);
-				}
-			}
-
-			//  Uncompress Notes
-			if (inotesSizeRequested > 0) {
-				if (inotesElementSize > 0) {
-					//  Are the inotes compressed?
-					if (inotesCompressionFlag == 0) {
-						//  No, just copy it
-						if (inotesSizeRequested == inotesElementSize) {
-							//  Add the length from the values and quality
-							startElement = (startArray * inotesElementSize) + valuesNumber + qualityNumber;
-							endElement = (endArray * inotesElementSize) + valuesNumber + qualityNumber;
-							for (i = startElement; i<endElement; i++) {
-								inotes[inotesPosition++] = dataIn[i];
-							}
-						}
-						else {
-							//  Need to convert the data length
-							for (i = startArray; i<endArray; i++) {
-								dataPosition = (i * inotesElementSize) + valuesNumber + qualityNumber;
-								convertDataLength(&dataIn[dataPosition], &inotes[inotesPosition], inotesElementSize, inotesSizeRequested);
-								inotesPosition += inotesSizeRequested;
-							}
-						}
-					}
-					else if (inotesCompressionFlag == 1) {
-						//  Get the position of the quality compression info
-						compressionHeaderPosition = 0;
-						//  Was the values area compressed?  If not, jump past that
-						if (valuesCompressionFlag == 1) {
-							compressionHeaderPosition += ((numberStored - 1) / 32) + 1;
-						}
-						//  Was the quality area compressed?  If not, jump past that
-						if (qualityCompressionFlag == 1) {
-							compressionHeaderPosition += ((numberStored - 1) / 32) + 1;
-						}
-						dataPosition = valuesNumber + qualityNumber;
-						ztsRegRepeatUncompress(startArray, endArray,
-							inotesElementSize, inotesSizeRequested, 0, &header2[compressionHeaderPosition],
-							&dataIn[dataPosition], &inotes[inotesPosition], (inotesArraySize - inotesPosition));
-					}
-					else if (inotesCompressionFlag == 2) {
-						//  Same value for all data points (e..g., 0.0)
-						if (inotesSizeRequested == inotesElementSize) {
-							//  Straight copy
-							dataPosition = valuesNumber + qualityNumber;
-							for (i = startArray; i<endArray; i++) {
-								for (j = 0; j<inotesElementSize; j++) {
-									inotes[inotesPosition++] = dataIn[j + dataPosition];
-								}
-							}
-						}
-						else {
-							//  Need to convert the data length
-							for (i = startArray; i<endArray; i++) {
-								dataPosition = valuesNumber + qualityNumber;
-								convertDataLength(&dataIn[dataPosition], &inotes[inotesPosition], inotesElementSize, inotesSizeRequested);
-								inotesPosition += inotesSizeRequested;
-							}
-						}
-					}
-				}
-				else {
-					//  Requesting inotes, but no inotes stored
-					fillUndefinedElements(inotes, inotesArraySize, inotesPosition,
-						inotesPosition + ((long long)endArray - startArray) * inotesSizeRequested,
-						inotesSizeRequested);
-				}
-			}
-		}
-		if ((cnotesReadLength > 0) && (cnotesSize > 0)) {
-			//  Character string inotes are different in that we
-			//  do no compression and there are no missing values
-			//  Thus if no inotes with no information, a full block
-			//  of '\0' is stored.    cnotes[cnotesPosition++]
-			//  Add the length from the values and quality
-			startElement = valuesNumber + qualityNumber;
-			if (bigEndian()) {
-				number = numberIntsInBytes(cnotesReadLength);
-				zswitchInts((void *)&dataIn[startElement], number);
-				carray = (char *)calloc(number + 1, 4);
-				charLong((void *)&dataIn[startElement], (void *)carray, cnotesReadLength, ((number + 1) * 4), 0, 0);
-			}
-			else {
-				carray = (char *)&dataIn[startElement];
-			}
-			carrayPosition = 0;
-			if (startArray > 0) {
-				//  Count through the first startArray lines
-				carrayPosition = copyLines(cnotes, (size_t)0, carray, (size_t)cnotesReadLength, startArray);
-			}
-			numberRemaining = endArray - startArray;
-			//endElement  = inotesNumber + valuesNumber + qualityNumber;
-			icount = copyLines(&cnotes[cnotesPosition], (size_t)(cnotesSize - cnotesPosition),
-				&carray[carrayPosition], (size_t)(cnotesReadLength - carrayPosition), numberRemaining);
-			cnotesPosition += icount;
-			carrayPosition += icount;
-			if (bigEndian()) {
-				free(carray);
-			}
-		}
-	}
-
-	//  Set any missing values after data in record ends
-	if (positionRelativeLastValid > 0) {
-		position = numberStored - positionRelativeFirstValid;
-		if (position < 0) {
-			positionRelativeLastValid += position;
-			position = 0;
-		}
-		if (valuesSizeRequested) {
-			fillMissingValues(values, valuesArraySize, position * valuesWordsPerElement,
-				((long long)position + positionRelativeLastValid) * valuesWordsPerElement,
-				valuesSizeRequested, profileDepthsNumber);
-		}
-		if (qualitySizeRequested) {
-			fillUndefinedElements(quality, qualityArraySize, (long long)position * qualitySizeRequested,
-				((long long)position + positionRelativeLastValid) * qualitySizeRequested,
-				qualitySizeRequested);
-		}
-		if (inotesSizeRequested) {
-			fillUndefinedElements(inotes, inotesArraySize, (long long)position * inotesSizeRequested,
-				((long long)position + positionRelativeLastValid) * inotesSizeRequested,
-				inotesSizeRequested);
-		}
-		cnotesPosition = fillEmptyNotes(cnotes, cnotesSize, cnotesPosition, positionRelativeLastValid);
-	}
-	if (cnotesSize > 0) {
-		*cnotesLength = cnotesPosition;
-	}
-	//  All done!
-	return status;
+	return disaggregateRecord(ifltab, numberToRead, numberStored,
+		0, numberExpanded, blockStartPosition,
+		positionRelativeFirstValid, positionRelativeLastValid,
+		dataIn, 0, header2, internalHeader,
+		values, valuesArraySize, valuesSizeRequested,
+		quality, qualityArraySize, qualitySizeRequested,
+		inotes, inotesArraySize, inotesSizeRequested,
+		cnotes, cnotesSize, cnotesLength, TS_LAYOUT_LEGACY);
 }
 
 
