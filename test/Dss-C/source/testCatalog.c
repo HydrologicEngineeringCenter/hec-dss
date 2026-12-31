@@ -8,6 +8,50 @@
 #include "TestDssC.h"
 
 
+static int test_legacy_layout_before_squeeze(void)
+{
+	long long ifltab[600] = {0};
+
+	// Use the untouched copy so repeated runs still read the legacy layout.
+	int status = hec_dss_zopen(ifltab, "sample7copy.dss");
+	if (status != STATUS_OKAY) return status;
+	int disaggregateVersion;
+	zquery("disa", "", 0, &disaggregateVersion);
+	if (zgetVersion(ifltab) != 7 || zinquire(ifltab, "fver") >= 70801 || disaggregateVersion != 0) {
+		printf("test_legacy_layout_before_squeeze: expected a pre-7-HA file with automatic layout selection\n");
+		zclose(ifltab);
+		return STATUS_NOT_OKAY;
+	}
+	zStructTimeSeries *tss = zstructTsNewTimes(
+		"/EF RUSSIAN/COYOTE/STOR-RES EOP/01MAR2006/1HOUR//",
+		"01Mar2006", "0100", "01Mar2006", "0300");
+	if (!tss) {
+		zclose(ifltab);
+		return STATUS_NOT_OKAY;
+	}
+	status = ztsRetrieve(ifltab, tss, 0, 1, 0);
+	if (status == STATUS_OKAY &&
+		(tss->numberValues != 3 || !tss->floatValues ||
+		 !tss->units || strcmp(tss->units, "ACFT") != 0 ||
+		 !tss->type || strcmp(tss->type, "INST-VAL") != 0 ||
+		 tss->startJulianDate != dateToJulian("01Mar2006") || tss->startTimeSeconds != 3600 ||
+		 tss->endJulianDate != tss->startJulianDate || tss->endTimeSeconds != 10800)) {
+		printf("test_legacy_layout_before_squeeze: legacy time series count, units, type, or time window mismatch\n");
+		status = STATUS_NOT_OKAY;
+	}
+	const float expectedValues[] = {77560.0f, 77475.0f, 77406.0f};
+	for (int i = 0; status == STATUS_OKAY && i < 3; i++) {
+		if (tss->floatValues[i] != expectedValues[i]) {
+			printf("test_legacy_layout_before_squeeze: legacy value %d expected %g, got %g\n",
+				i, expectedValues[i], tss->floatValues[i]);
+			status = STATUS_NOT_OKAY;
+		}
+	}
+	zstructFree(tss);
+	zclose(ifltab);
+	return status;
+}
+
 //  Tests catalog functions for both DSS-7 and DSS-6
 //  Requires the existance of sample7.dss and sample6.dss
 
@@ -87,6 +131,9 @@ int testCatalog()
 		status = zcompareInts(ifltab, zgetFileVersion(dssFilename), 7, 1,  "testCatalog: sample7.dss does not exist or is not version 7 ");
 		if (status != STATUS_OKAY) return status;
 	}
+
+	status = test_legacy_layout_before_squeeze();
+	if (status != STATUS_OKAY) return status;
 
 	//  Make sure the last write times are correct for these tests
 	printf("squeezing file to be sure last write time are correct for catalog test ->%s<-\n", filename);
